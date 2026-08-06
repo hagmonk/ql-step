@@ -7,6 +7,23 @@ Press Space on any STEP file in Finder for an interactive 3D preview —
 rotate, zoom, inspect — and get rendered thumbnails in Finder views. Neither
 requires the app to be running.
 
+## Installing
+
+```sh
+brew install --cask hagmonk/tap/ql-step
+```
+
+The cask installs the app and registers both Quick Look extensions. Releases
+are Developer ID-signed and notarized, so there is no Gatekeeper friction.
+
+Alternatively, download `QuickLookStep-<version>.zip` from
+[Releases](https://github.com/hagmonk/ql-step/releases), unzip, move
+`QuickLookStep.app` to `/Applications`, and open it once to register the
+extensions. If previews don't appear, see
+[Troubleshooting](#troubleshooting).
+
+Requires macOS 15 (Sequoia) or newer on Apple Silicon.
+
 ## Architecture
 
 ```
@@ -101,9 +118,54 @@ before assuming colors are being dropped.
 
 ### Reuse in a Swift app
 
-The reusable surface is `StepPreviewKit.framework`; the Quick Look preview,
+The reusable surface is the `StepPreviewKit` library; the Quick Look preview,
 thumbnail extension, and "Open With QuickLookStep" app are thin adapters over
-it.
+it. If you want the OCCT-derived STEP renderer in your own app, link
+`StepPreviewKit` — everything below (scene loading, preview views, thumbnail
+rendering, exploded views) is its public API.
+
+#### Linking
+
+`StepPreviewKit` is consumed **from source via SwiftPM as a local package**.
+Building requires Xcode and `brew install opencascade` (override the prefix
+with `OCCT_PREFIX` in the environment).
+
+```sh
+git submodule add https://github.com/hagmonk/ql-step   # or plain clone
+```
+
+```swift
+// Package.swift
+dependencies: [
+    .package(path: "ql-step"),
+],
+targets: [
+    .target(
+        name: "YourApp",
+        dependencies: [.product(name: "StepPreviewKit", package: "ql-step")]
+    ),
+]
+```
+
+In an Xcode app project, File → Add Package Dependencies → Add Local instead.
+
+Two things this deliberately is **not**:
+
+* **Not a remote SwiftPM dependency.** `.package(url: ...)` will fail to
+  resolve with "contains unsafe build flags" — the OCCT bridge target passes
+  Homebrew include/link paths as `unsafeFlags`, which SwiftPM only permits in
+  root or path-referenced packages. Vendor it as a submodule.
+* **Not a binary SDK.** The `StepPreviewKit.framework` inside the released
+  app bundle is a runtime component only — it ships no headers or
+  `.swiftinterface` and cannot be linked against.
+
+The SwiftPM build links OpenCascade from the Homebrew prefix, so the machine
+*running* your app needs it too. To redistribute instead, bundle the
+transitive OCCT dylib closure into your app and rewrite install names to
+`@rpath` — `occt-bridge/bundle-occt.sh` does exactly this for
+QuickLookStep.app and is the reference for doing it in your own build.
+
+#### API
 
 ```swift
 import StepPreviewKit
