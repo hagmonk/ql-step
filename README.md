@@ -1,11 +1,18 @@
 # ql-step
 
-> Quick Look & Finder thumbnail support for STEP (`.step` / `.stp`) CAD files
-> on macOS, rendered with OpenCascade and SceneKit (Metal).
+> [!WARNING]
+> <img width="100" alt="image" src="https://github.com/user-attachments/assets/665fbe7a-7a20-48b0-af6d-e2f6a3a114d8" />
+>
+> **This project is the work of robots and should be considered disposable software.**
 
-Press Space on any STEP file in Finder for an interactive 3D preview —
-rotate, zoom, inspect — and get rendered thumbnails in Finder views. Neither
-requires the app to be running.
+*Quick Look & Finder thumbnail support for STEP (`.step` / `.stp`) CAD files on macOS, rendered with OpenCascade and SceneKit (Metal).*
+
+<img width="922" height="755" alt="Screenshot 2026-08-07 at 8 14 34 PM" src="https://github.com/user-attachments/assets/3e49846c-204a-4fe0-9432-fa7c687f8ecc" />
+
+**ql-step** supports exploded assembly views and detects object coloring.
+
+<img width="922" height="755" alt="Screenshot 2026-08-07 at 8 14 56 PM" src="https://github.com/user-attachments/assets/b203433c-67c8-4182-b8f6-cdbe4356565d" />
+
 
 ## Installing
 
@@ -13,8 +20,8 @@ requires the app to be running.
 brew install --cask hagmonk/tap/ql-step
 ```
 
-The cask installs the app and registers both Quick Look extensions. Releases
-are Developer ID-signed and notarized, so there is no Gatekeeper friction.
+The cask installs the app and registers both Quick Look extensions. I even paid 
+for a Developer ID to distribute this!
 
 Alternatively, download `QuickLookStep-<version>.zip` from
 [Releases](https://github.com/hagmonk/ql-step/releases), unzip, move
@@ -26,103 +33,26 @@ Requires macOS 15 (Sequoia) or newer on Apple Silicon.
 
 ## Architecture
 
+**ql-step** leans on OpenCascade to understand STEP files, which is what allows
+it to pick up on assemblies. Performance could be improved for very complex 
+assemblies but for the majority of STEP files it should be near-instantaneous.
+
 ```
 .step bytes/file ──► StepPreviewKit.framework ──► Quick Look adapters / host app
                      occt-bridge (OpenCascade)    interactive preview / thumbnail
                      SceneKit/Metal renderer
 ```
 
-### Mesh backend: OpenCascade (`occt-bridge/`)
-
-The bridge converts STEP to flat triangle/normal/color buffers over a private
-C ABI used by `StepPreviewKit`:
-
-* `STEPCAFControl_Reader` with color mode into an XCAF document — assemblies,
-  instance placements, and per-face colors come from the reference STEP
-  implementation, so output matches OCCT-based viewers by construction.
-* `XCAFPrs::CollectStyleSettings` collects document styles, passed down to
-  faces deepest-shape-type-first so a face-level style overrides its solid's.
-* `BRepMesh_IncrementalMesh` tessellates with f3d's default OCCT settings
-  (0.1 linear / 0.5 angular deflection) unless callers provide coarser
-  `StepSceneLoader.Options`; per-face `Poly_Triangulation` is emitted with
-  instance locations baked into points, normals rotated by the location
-  transform and flipped for reversed faces, triangle winding corrected
-  likewise.
-* XCAF assembly leaf components are emitted as part slices alongside the flat
-  mesh buffers. `StepPreviewKit` uses those slices to build one SceneKit node
-  per component for interactive exploded views; files without useful assembly
-  labels still render as one flattened part.
-* Colors are extracted as sRGB floats per vertex.
-* Faces without an OCCT surface style fall back to f3d's named preview grey
-  (`f3d_grey`, `#545454`) instead of pure white.
-* Both file paths and in-memory STEP bytes are supported. The byte path uses
-  OpenCascade's `ReadStream`, so a Swift app can preview STEP data loaded from
-  SQLite without writing a temporary `.step` file.
-
-On the bundled 178CT fixture, the default settings emit 116,668 vertices /
-133,099 triangles. `.fastPreview` emits 57,880 vertices / 58,469 triangles.
-
-### Rendering (`QuickLookStep/StepPreviewKit/`)
-
-* **Physically-based materials** (roughness 0.55) use the STEP vertex colors
-  and OCCT face normals directly.
-* **SceneKit SSAO and f3d-style lighting** improve legibility on single-color
-  parts without replacing SceneKit with OCCT's viewer stack. The direct lights
-  mirror f3d's default fallback path: VTK's `vtkLightKit` head/key/fill/back
-  camera-relative light rig. Hard SceneKit shadow maps are intentionally off;
-  f3d's OCCT config uses ambient occlusion as the depth cue, and cast shadows
-  create distracting streaks on perforated CAD panels.
-* **OKLab legibility clamp.** Body colors are remapped in
-  [OKLab](https://bottosson.github.io/posts/oklab/) with hue/chroma
-  preserved: lightness is faithful across the midrange and softly compressed
-  only at the extremes, so true black stays barely visible against a dark
-  Quick Look panel and white powder-coat stays visible against light Finder
-  backgrounds. Conversion is memoized per unique color.
-* **Shared preview surface.** The app host and Quick Look preview both use
-  `StepPreviewContainerView` / `StepPreviewView` from `StepPreviewKit`; runtime
-  background color, camera rig, exploded-view controls, reset behavior, and
-  mouse/trackpad input should not be reimplemented in the adapters.
-* **Exploded-view hierarchy.** Scenes contain a `step-model-root` node with
-  geometry children named `step-part-N`. `StepPreviewView.setExplosionAmount`
-  offsets those part nodes radially from the normalized model center; thumbnail
-  rendering always forces the amount back to zero.
-
-### SceneKit/Quick Look facts encoded here
-
-Each of these, violated, renders the model solid black or kills the
-extension — they are easy to rediscover the hard way:
-
-* Under PBR, **directional lights are the predictable choice** for camera
-  relative preview lighting. Camera-distance omni lights use inverse-square
-  falloff and contribute almost nothing unless their lumen values are pushed
-  very high.
-* `SCNView.autoenablesDefaultLighting` must stay off; otherwise SceneKit adds
-  a hidden light rig that diverges from the f3d-style lighting used for both
-  previews and thumbnails.
-* Hard SceneKit shadow maps are intentionally disabled. Screen-space ambient
-  occlusion gives useful depth cues without the long black streaks cast
-  shadows produce on perforated CAD panels.
-* The PBR shader reads **RGBA vertex colors**; a 3-component
-  `SCNGeometrySource(.color)` leaves alpha at zero and multiplies the model
-  to black (Blinn tolerates RGB).
-* Re-signing the app **must preserve entitlements**
-  (`codesign --preserve-metadata=entitlements`); stripping the app-sandbox
-  entitlement makes pluginkit silently refuse to launch the extensions.
-* `qlmanage -t` cannot exercise third-party thumbnail extensions ("No
-  sandbox token"); test through `QLThumbnailGenerator` instead.
-
-Note on color coverage: STEP files frequently declare more `COLOUR_RGB`
-entities than are visible — interior components (contacts, wiring) carry
-styles too. Check what the file declares (`grep -c COLOUR_RGB file.stp`)
-before assuming colors are being dropped.
-
 ### Reuse in a Swift app
 
-The reusable surface is the `StepPreviewKit` library; the Quick Look preview,
-thumbnail extension, and "Open With QuickLookStep" app are thin adapters over
-it. If you want the OCCT-derived STEP renderer in your own app, link
-`StepPreviewKit` — everything below (scene loading, preview views, thumbnail
-rendering, exploded views) is its public API.
+I built an app for personal use that leans on `StepPrefixKit` in this repo, allowing
+me to present a huge tiled grid of STEPs, each of which can be interacted with and
+rotated. This isn't publicly available but it should be trivial to have your Claudex of
+choice code you up something similar.
+
+<img width="1459" height="1109" alt="Screenshot 2026-08-10 at 3 28 41 PM" src="https://github.com/user-attachments/assets/195d82e4-104f-4393-8f12-d1b95614362d" />
+
+Below are some LLM generated notes that may be useful.
 
 #### Linking
 
@@ -148,16 +78,6 @@ targets: [
 ```
 
 In an Xcode app project, File → Add Package Dependencies → Add Local instead.
-
-Two things this deliberately is **not**:
-
-* **Not a remote SwiftPM dependency.** `.package(url: ...)` will fail to
-  resolve with "contains unsafe build flags" — the OCCT bridge target passes
-  Homebrew include/link paths as `unsafeFlags`, which SwiftPM only permits in
-  root or path-referenced packages. Vendor it as a submodule.
-* **Not a binary SDK.** The `StepPreviewKit.framework` inside the released
-  app bundle is a runtime component only — it ships no headers or
-  `.swiftinterface` and cannot be linked against.
 
 The SwiftPM build links OpenCascade from the Homebrew prefix, so the machine
 *running* your app needs it too. To redistribute instead, bundle the
@@ -267,52 +187,6 @@ which runs:
 
 If the extensions still don't activate: `System Settings` → `General` →
 `Login Items and Extensions` → enable both under `QuickLookStep`.
-
-## Usage
-
-Select any `.step` / `.stp` file in Finder: Space for the interactive
-preview, or see thumbnails in icon/column views. The app itself only needs
-to be opened once, to register the extensions.
-
-Camera behavior:
-
-* Opening or reopening a preview resets the camera to the model's default
-  framed view.
-* Double-click in the preview resets the camera in-place.
-* Trackpad and left-mouse drag use ql-step's custom orbit rig, so pitch is not
-  clamped at the top or bottom and can continue through a full rotation.
-* Trackpad pinch zooms the camera in and out.
-* Trackpad two-finger pan moves the camera target.
-* Trackpad twist rolls the camera around the view axis.
-* On a three-button mouse, middle-drag orbits around the camera Y axis,
-  Shift+middle-drag pans, and Control+middle-drag or Option+middle-drag
-  dollies.
-* Shift+left-drag pans; Control+left-drag or Option+left-drag dollies.
-
-Exploded view:
-
-* The Quick Look preview and host app show an `Explode` slider only when the
-  STEP file has multiple explodable parts.
-* Slider value `0` is unexploded; dragging right spreads the parts outward.
-* Finder thumbnails are always rendered non-exploded.
-
-## Troubleshooting
-
-Stale extension registrations and thumbnail caches cause most problems —
-macOS will happily keep serving an old build's renders (even from copies in
-the Trash, so empty it after deleting old versions). The fix:
-
-```sh
-make register       # or: ./scripts/register-quicklook.sh
-```
-
-which re-registers both extensions with pluginkit, flushes the Quick Look
-caches (`qlmanage -r` / `qlmanage -r cache`), and restarts
-`QuickLookUIService`, `quicklookd`, and Finder.
-
-When developing: never let pluginkit see the appex inside the xcodebuild
-products directory — it can win the election over the `/Applications` copy.
-Install, then delete the build products app (`make install` handles this).
 
 ## License
 
