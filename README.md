@@ -188,6 +188,34 @@ which runs:
 If the extensions still don't activate: `System Settings` → `General` →
 `Login Items and Extensions` → enable both under `QuickLookStep`.
 
+## Troubleshooting
+
+**Previews never appeared after installing.** Re-run the registration script:
+
+```sh
+bash /Applications/QuickLookStep.app/Contents/Resources/register-quicklook.sh
+```
+
+**Previews stopped after installing another CAD or EDA app.** macOS has no
+system type for STEP, so every app that handles STEP declares its own type
+identifier for `.step`/`.stp`. When more than one is installed, LaunchServices
+picks a single identifier for the extension by a rule Apple does not document,
+and Quick Look only offers a file to extensions that list that exact
+identifier. A newly installed app can therefore take the extension away.
+
+See which identifier STEP files resolve to now:
+
+```sh
+swift -e 'import UniformTypeIdentifiers; print(UTType.types(tag: "step", tagClass: .filenameExtension, conformingTo: nil).map(\.identifier))'
+```
+
+The first entry is the one in effect. If it is not in `QLSupportedContentTypes`
+in `QuickLookStep/StepPreview/Info.plist` and
+`QuickLookStep/StepThumbnail/Info.plist`, add it to both and cut a release.
+Identifiers claimed today: `com.hagmonk.step`, `org.kicad.step` (KiCad 11),
+`com.bambulab.step` (Bambu Studio), `com.shapr3d.step`, `com.shapr3d.stp`,
+`a360.step`, `public.step`.
+
 ## License
 
 MIT.
