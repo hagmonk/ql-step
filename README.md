@@ -20,8 +20,14 @@
 brew install --cask hagmonk/tap/ql-step
 ```
 
-The cask installs the app and registers both Quick Look extensions. I even paid 
-for a Developer ID to distribute this!
+The cask installs the app. Open it once after installing, and again after each
+`brew upgrade`, so macOS registers both Quick Look extensions:
+
+```sh
+open -g /Applications/QuickLookStep.app
+```
+
+I even paid for a Developer ID to distribute this!
 
 Alternatively, download `QuickLookStep-<version>.zip` from
 [Releases](https://github.com/hagmonk/ql-step/releases), unzip, move
@@ -190,7 +196,11 @@ If the extensions still don't activate: `System Settings` → `General` →
 
 ## Troubleshooting
 
-**Previews never appeared after installing.** Re-run the registration script:
+**Previews never appeared after installing or upgrading.** Open the app once
+(`open -g /Applications/QuickLookStep.app`) with the screen unlocked: macOS
+registers the extensions of a downloaded app only after its first launch has
+been approved, and a `brew upgrade` replaces the registered copy. If that is
+not enough, run the repair script:
 
 ```sh
 bash /Applications/QuickLookStep.app/Contents/Resources/register-quicklook.sh
